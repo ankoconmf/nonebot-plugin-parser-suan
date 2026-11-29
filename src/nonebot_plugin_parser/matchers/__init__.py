@@ -11,6 +11,7 @@ from nonebot.params import CommandArg
 from nonebot.adapters import Message
 from nonebot_plugin_alconna.uniseg import Video, Reference, Image
 from nonebot_plugin_alconna.uniseg.segment import Media
+from nonebot_plugin_uninfo import Session, UniSession
 
 try:  # OneBot V11 的发送异常 (其它适配器没有这个类型)
     from nonebot.adapters.onebot.v11.exception import ActionFailed
@@ -21,7 +22,8 @@ except Exception:  # pragma: no cover - 未安装 onebot v11 适配器时
 
 
 from .rule import SUPER_PRIVATE, Searched, SearchResult, on_keyword_regex
-from .filter import is_enabled
+from .filter import is_enabled, get_group_key
+from ..stats import STATS
 from ..utils import LimitedSizeDict
 from ..config import pconfig
 from ..helper import UniHelper, UniMessage
@@ -289,14 +291,8 @@ async def _collect_gif_sources(result: ParseResult) -> dict[str, tuple[Path, Pat
     return sources
 
 
-async def render_parsed(sr: SearchResult) -> None:
-    """解析 + 渲染 + 发送, 与链接解析共用同一份缓存/在途任务"""
-    cache_key = sr.text
-
-    # 1. 获取(或等待其他人正在进行的)解析结果
-    result = await _get_or_parse_result(sr)
-
-    # 2. 渲染内容消息并发送
+async def _render_result(result: ParseResult, cache_key: str) -> None:
+    """渲染并发送解析结果"""
     renderer = get_renderer(result.platform.name)(result)
     gif_sources = await _collect_gif_sources(result)
     try:
@@ -309,12 +305,40 @@ async def render_parsed(sr: SearchResult) -> None:
         raise
 
 
+async def _parse_and_send(sr: SearchResult, target: str = "") -> None:
+    """解析 + 渲染 + 发送, 同时记录一次解析统计
+
+    :param target: 会话标识, 用于解析统计
+    """
+    platform = str(get_parser(sr.keyword).platform.name)
+
+    # 1. 获取(或等待其他人正在进行的)解析结果
+    try:
+        result = await _get_or_parse_result(sr)
+    except Exception:
+        # 只统计解析本身; 解析成功后的渲染/发送失败不计为解析失败
+        await STATS.record(platform, target, success=False)
+        raise
+
+    await STATS.record(platform, target, success=True)
+
+    # 2. 渲染内容消息并发送
+    await _render_result(result, sr.text)
+
+
+async def render_parsed(sr: SearchResult, target: str = "") -> None:
+    """解析 + 渲染 + 发送, 与链接解析共用同一份缓存/在途任务"""
+    await _parse_and_send(sr, target)
+
+
 @UniHelper.with_reaction
 async def parser_handler(
     sr: SearchResult = Searched(),
+    session: Session | None = UniSession(),
 ):
     """统一的解析处理器"""
-    await render_parsed(sr)
+    target = get_group_key(session) if session else ""
+    await _parse_and_send(sr, target)
 
 
 @on_command("bm", priority=3, block=True, rule=is_enabled).handle()
@@ -372,7 +396,7 @@ if yt_dlp_downloader is not None:
 
 @on_command("bh搜索", priority=3, block=True, rule=is_enabled).handle()
 @UniHelper.with_reaction
-async def _(message: Message = CommandArg()):
+async def _(message: Message = CommandArg(), session: Session | None = UniSession()):
     """按商品 ID 直接解析 BOOTH 作品, 例: bh搜索8149939"""
     text = message.extract_plain_text().strip()
 
@@ -396,7 +420,10 @@ async def _(message: Message = CommandArg()):
         await UniMessage(f"无法从 {url} 中解析出作品 ID").finish()
 
     # 与直接发链接走同一套缓存/渲染/发送流程
-    await render_parsed(SearchResult(text=url, keyword=keyword, searched=searched))
+    target = get_group_key(session) if session else ""
+    await render_parsed(
+        SearchResult(text=url, keyword=keyword, searched=searched), target
+    )
 
 
 @on_command("blogin", block=True, permission=SUPER_PRIVATE).handle()
@@ -406,3 +433,8 @@ async def _():
     await UniMessage(UniHelper.img_seg(qrcode)).send()
     async for msg in parser.check_qr_state():
         await UniMessage(msg).send()
+
+
+# 注册解析统计指令 (解析统计 / 全局解析统计), 放在末尾避免与上面的导入互相影响
+from . import stats as _stats  # noqa: E402,F401
+

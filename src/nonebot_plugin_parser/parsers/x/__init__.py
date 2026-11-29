@@ -428,13 +428,14 @@ class TwitterParser(BaseParser):
                 bookmark_count=legacy.bookmark_count,
             )
             extra["source_id"] = f"@{user.core.screen_name}"
-            # $cashtag 股票组件: 推文只带代码, 行情这里补; 失败时静默不渲染
-            try:
-                if tickers := tweet.cashtags():
-                    if stocks := await fetch_quotes(tickers):
-                        extra["stocks"] = stocks
-            except Exception:  # noqa: BLE001 - 行情只是锦上添花, 绝不能影响解析
-                logger.opt(exception=True).debug("X 股票行情处理失败")
+        # $cashtag 股票组件: 推文只带代码, 行情这里补; 失败时静默不渲染。
+        # 被引用/被转发的推文同样处理 (引用卡里也要显示原推的股票组件)
+        try:
+            if tickers := tweet.cashtags():
+                if stocks := await fetch_quotes(tickers):
+                    extra["stocks"] = stocks
+        except Exception:  # noqa: BLE001 - 行情只是锦上添花, 绝不能影响解析
+            logger.opt(exception=True).debug("X 股票行情处理失败")
         # 粉丝数, 模板渲染在作者名下方、时间前面 (引用/转发的推文显示原推作者)
         extra.update(followers_extra(user.followers_count))
 

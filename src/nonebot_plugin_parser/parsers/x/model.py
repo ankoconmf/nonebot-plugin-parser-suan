@@ -596,20 +596,25 @@ class Tweet(Struct):
     def cashtags(self) -> list[tuple[str, str]]:
         """提取 (代码, 公司名) 列表, 顺序按出现先后, 去重
 
-        公司名取自 entities.symbols, 缺失时留空由行情接口回填。
+        公司名取自 entities.symbols; 代码优先取 cashtag_attachments (带顺序),
+        但被引用/被转发的推文往往只有 entities.symbols 而没有 attachments, 此时回退用实体。
         """
         names: dict[str, str] = {}
-        for symbol in (self.legacy.entities.symbols if self.legacy.entities else []):
+        order: list[str] = []
+        for symbol in self.legacy.entities.symbols if self.legacy.entities else []:
             info = symbol.tag.info.info if (symbol.tag and symbol.tag.info) else None
             ticker = ((info.ticker if info else "") or symbol.text).upper().lstrip("$")
-            if ticker:
+            if ticker and ticker not in names:
                 names[ticker] = info.name if info else ""
+                order.append(ticker)
+
+        attached = [a.rest_id.upper().lstrip("$") for a in self.cashtag_attachments]
+        tickers = [ticker for ticker in attached if ticker] or order
 
         result: list[tuple[str, str]] = []
         seen: set[str] = set()
-        for attachment in self.cashtag_attachments:
-            ticker = attachment.rest_id.upper().lstrip("$")
-            if ticker and ticker not in seen:
+        for ticker in tickers:
+            if ticker not in seen:
                 seen.add(ticker)
                 result.append((ticker, names.get(ticker, "")))
         return result

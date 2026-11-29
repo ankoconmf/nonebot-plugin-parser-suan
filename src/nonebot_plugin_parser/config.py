@@ -80,6 +80,12 @@ class Config(BaseModel):
     """浏览器(Chrome/Edge/Chromium)可执行文件路径, 留空则自动探测 (抖音图文/实况图解析需要)"""
     parser_headless: bool = True
     """浏览器是否使用无头模式"""
+    parser_stats_enabled: bool = True
+    """是否记录解析统计(每次解析记录一条, 存于插件数据目录的 parse_stats.db)"""
+    parser_stats_max_days: int = 365
+    """解析统计指令可查询的最大天数"""
+    parser_stats_top_targets: int = 10
+    """全局解析统计中展示的会话排行条数"""
 
     @property
     def nickname(self) -> str:
@@ -268,6 +274,21 @@ class Config(BaseModel):
     def headless(self) -> bool:
         """浏览器是否使用无头模式"""
         return self.parser_headless
+
+    @property
+    def stats_enabled(self) -> bool:
+        """是否记录解析统计"""
+        return self.parser_stats_enabled
+
+    @property
+    def stats_max_days(self) -> int:
+        """解析统计可查询的最大天数"""
+        return max(self.parser_stats_max_days, 1)
+
+    @property
+    def stats_top_targets(self) -> int:
+        """全局解析统计展示的会话排行条数"""
+        return max(self.parser_stats_top_targets, 1)
 
 
 pconfig: Config = get_plugin_config(Config)
