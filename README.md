@@ -327,6 +327,8 @@ parser_max_retries=3
 |    ym    |           -           |  否   | 群聊 | 下载 youtube 音频 |
 |  blogin  |       SUPERUSER       |  否   | 私聊 | 扫码获取 B 站凭证 |
 |  bh搜索  |           -           |  否   | 群聊 | 按商品 ID 解析 BOOTH 作品, 例: bh搜索8149939 |
+| 解析统计 | SUPERUSER/OWNER/ADMIN |  否   |  群聊 | 查看当前群最近 N 天解析统计 (默认 7 天) |
+| 全局解析统计 |      SUPERUSER      |  否   | 群聊/私聊 | 查看全部会话解析统计与会话排行 (默认 7 天) |
 
 ## 🧩 扩展
 
