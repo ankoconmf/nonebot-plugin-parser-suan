@@ -305,6 +305,15 @@ parser_headless=True
 # [本 fork] 下载失败最大重试次数(每次重试轮换备用线路, 支持断点续传)
 parser_max_retries=3
 
+# [本 fork] 是否记录解析统计(每次解析记一条, 存于插件数据目录的 parse_stats.db)
+parser_stats_enabled=True
+
+# [本 fork] 解析统计可查询的最大天数(同时作为旧记录保留天数, 每日 4 点清理过期数据)
+parser_stats_max_days=365
+
+# [本 fork] 全局解析统计中展示的会话排行条数
+parser_stats_top_targets=10
+
 ```
 
 </details>
