@@ -24,6 +24,16 @@ _UA = (
 _IG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 
+def _with_scheme(url: str) -> str:
+    """补全协议头; 已有 http(s):// 时原样返回.
+
+    handle 里的正则带了 (?:https?://)?, 消息文本中的 "https://" 会被匹配进 group(0),
+    再无条件拼一次前缀就会得到 https://https://www.instagram.com/share/xxx,
+    httpx 会把 host 解析成 "https", 经代理 CONNECT 后一直等到 ConnectTimeout.
+    """
+    return url if url.lower().startswith(("http://", "https://")) else f"https://{url}"
+
+
 def _shortcode_to_pk(shortcode: str) -> str:
     """shortcode 是媒体 pk 的 base64url 整数编码 (与 yt-dlp _id_to_pk 一致).
 
@@ -60,14 +70,14 @@ class InstagramParser(BaseParser):
 
     @handle("instagr.am", r"instagr\.am/\w+[\S]*")
     async def _parse_short(self, searched: re.Match[str]):
-        url = f"https://{searched.group(0)}"
+        url = _with_scheme(searched.group(0))
         logger.debug(f"InstagramParser._parse_short matched: {url}")
         return await self.parse_with_redirect(url)
 
     # https://www.instagram.com/share/p/xxxx / share/xxxx → 302 到真实帖子页
     @handle("instagram.com/share", r"(?:https?://)?(?:www\.)?instagram\.com/share/[\w/.-]+")
     async def _parse_share(self, searched: re.Match[str]):
-        url = f"https://{searched.group(0)}"
+        url = _with_scheme(searched.group(0))
         return await self.parse_with_redirect(url)
 
     # https://www.instagram.com/p/CuE2WNQs6vH/
@@ -77,7 +87,7 @@ class InstagramParser(BaseParser):
         r'(?:https?://)?(?:www\.)?instagram\.com/(?:[A-Za-z0-9_.-]+/)?(?:p|reel|tv)/(?P<code>[A-Za-z0-9_-]+)',
     )
     async def _parse(self, searched: re.Match[str]):
-        url = searched.group(0)
+        url = _with_scheme(searched.group(0))
         shortcode = searched.group("code")
         logger.debug(f"InstagramParser._parse called with: {url}")
 

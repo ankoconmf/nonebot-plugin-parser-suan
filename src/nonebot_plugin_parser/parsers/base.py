@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, ClassVar, cast, final
 from asyncio import Task
 from pathlib import Path
 from collections.abc import Callable, Coroutine
+from nonebot import logger
 from typing_extensions import Unpack
 
 from .data import Platform, ParseResult, ImageContent, ParseResultKwargs
@@ -16,6 +17,9 @@ from ..constants import PlatformEnum as PlatformEnum
 from ..exception import ParseException
 from ..exception import IgnoreException as IgnoreException
 from ..exception import DownloadException as DownloadException
+
+if TYPE_CHECKING:
+    from httpx import Response
 
 T = TypeVar("T", bound="BaseParser")
 HandlerFunc = Callable[[T, Match[str]], Coroutine[Any, Any, ParseResult]]
@@ -121,24 +125,58 @@ class BaseParser:
         return ParseResult(platform=cls.platform, **kwargs)
 
     @staticmethod
+    async def _fetch(
+        url: str,
+        headers: dict[str, str] | None = None,
+        follow_redirects: bool = False,
+    ) -> "Response":
+        """发送一次 GET: 显式使用配置的代理, 连接类异常自动重试, 最终失败抛 ParseException"""
+        from asyncio import sleep
+
+        import httpx
+
+        retryable = (
+            httpx.ConnectTimeout,
+            httpx.ConnectError,
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.PoolTimeout,
+            httpx.RemoteProtocolError,
+        )
+        attempts = 3
+        last_exc: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                async with httpx.AsyncClient(
+                    headers=headers or COMMON_HEADER.copy(),
+                    verify=False,
+                    follow_redirects=follow_redirects,
+                    timeout=COMMON_TIMEOUT,
+                    # 配置了代理就用配置的, 不再依赖环境变量/系统代理
+                    proxy=pconfig.proxy,
+                    trust_env=pconfig.proxy is None,
+                ) as client:
+                    return await client.get(url)
+            except retryable as e:
+                last_exc = e
+                logger.warning(f"短链跳转失败 ({attempt}/{attempts}) {url} -> {type(e).__name__}: {e}")
+                if attempt < attempts:
+                    await sleep(0.6 * attempt)
+
+        raise ParseException(
+            f"短链跳转失败({type(last_exc).__name__}), 代理或网络不稳定, 请稍后重试: {url}"
+        ) from last_exc
+
+    @staticmethod
     async def get_redirect_url(
         url: str,
         headers: dict[str, str] | None = None,
     ) -> str:
         """获取重定向后的 URL, 单次重定向"""
-        from httpx import AsyncClient
-
-        headers = headers or COMMON_HEADER.copy()
-        async with AsyncClient(
-            headers=headers,
-            verify=False,
-            follow_redirects=False,
-            timeout=COMMON_TIMEOUT,
-        ) as client:
-            response = await client.get(url)
-            if response.status_code >= 400:
-                response.raise_for_status()
-            return response.headers.get("Location", url)
+        response = await BaseParser._fetch(url, headers, follow_redirects=False)
+        if response.status_code >= 400:
+            response.raise_for_status()
+        return response.headers.get("Location", url)
 
     @staticmethod
     async def get_final_url(
@@ -146,19 +184,10 @@ class BaseParser:
         headers: dict[str, str] | None = None,
     ) -> str:
         """获取重定向后的 URL, 允许多次重定向"""
-        from httpx import AsyncClient
-
-        headers = headers or COMMON_HEADER.copy()
-        async with AsyncClient(
-            headers=headers,
-            verify=False,
-            follow_redirects=True,
-            timeout=COMMON_TIMEOUT,
-        ) as client:
-            response = await client.get(url)
-            if response.status_code >= 400:
-                response.raise_for_status()
-            return str(response.url)
+        response = await BaseParser._fetch(url, headers, follow_redirects=True)
+        if response.status_code >= 400:
+            response.raise_for_status()
+        return str(response.url)
 
     def create_author(
         self,
