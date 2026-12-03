@@ -23,6 +23,14 @@ _TIKTOK_UA = (
 )
 """TikTok 网页 UA (COMMON_HEADER 的旧 UA 会被判定为爬虫)"""
 
+_TIKTOK_MOBILE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+)
+"""移动端 UA: 桌面 UA 请求用户主页会被 WAF 拦成 JS 挑战页(只有 1.4KB 的
+"Please wait..."), 拿不到 SSR 数据; 同一个页面换移动端 UA 就能正常返回完整
+`__UNIVERSAL_DATA_FOR_REHYDRATION__`(含 avatarLarger 与 followerCount)"""
+
 
 def _universal_data(html: str) -> dict[str, Any] | None:
     """解析 `__UNIVERSAL_DATA_FOR_REHYDRATION__` 里的 JSON"""
@@ -165,19 +173,33 @@ class TikTokParser(BaseParser):
         return matched.group(1) if matched else None
 
     async def _fetch_html(self, url: str) -> str | None:
-        """请求 TikTok 网页 (被风控/结构变化时返回 None)"""
-        try:
-            async with AsyncClient(
-                headers={"User-Agent": _TIKTOK_UA},
-                proxy=pconfig.proxy,
-                timeout=5,
-                verify=False,
-                follow_redirects=True,
-            ) as client:
-                response = await client.get(url)
-                if response.status_code != 200:
-                    return None
-                return response.text
-        except Exception:
-            logger.debug(f"请求 TikTok 页面失败: {url}", exc_info=True)
-            return None
+        """请求 TikTok 网页 SSR 页, 拿不到 SSR 数据时换 UA 再试一次.
+
+        优先移动端 UA (桌面 UA 常被 WAF 拦成挑战页); 只返回真正带
+        `__UNIVERSAL_DATA_FOR_REHYDRATION__` 的页面, 挑战页/空页一律当作失败。
+        """
+        for index, ua in enumerate((_TIKTOK_MOBILE_UA, _TIKTOK_UA)):
+            try:
+                async with AsyncClient(
+                    headers={"User-Agent": ua, "Accept-Language": "en-US,en;q=0.9"},
+                    proxy=pconfig.proxy,
+                    timeout=8,
+                    verify=False,
+                    follow_redirects=True,
+                ) as client:
+                    response = await client.get(url)
+            except Exception:
+                logger.debug(f"请求 TikTok 页面失败: {url}", exc_info=True)
+                continue
+
+            if response.status_code != 200:
+                logger.debug(f"TikTok 页面 {url} 返回 {response.status_code} (UA #{index})")
+                continue
+
+            if _UNIVERSAL_DATA_PATTERN.search(response.text) is None:
+                logger.debug(f"TikTok 页面 {url} 无 SSR 数据(可能是 WAF 挑战页), UA #{index}")
+                continue
+
+            return response.text
+
+        return None
